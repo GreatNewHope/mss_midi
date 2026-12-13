@@ -20,6 +20,7 @@ PACKAGE_MANAGER ?= $(DEFAULT_PACKAGE_MANAGER)
 THIRD_PARTY ?= third_party
 UNMIXX_REPO ?= $(THIRD_PARTY)/unmixx
 MSS_REPO ?= $(THIRD_PARTY)/Music-Source-Separation-Training
+MSS_REPO_URL := https://github.com/ZFTurbo/Music-Source-Separation-Training.git
 GAME_REPO ?= $(THIRD_PARTY)/GAME
 GAME_MODEL_DIR ?= $(THIRD_PARTY)/GAME-model-large
 UNMIXX_REQUIREMENTS_MODE ?= runtime
@@ -28,6 +29,7 @@ MSS_REQUIREMENTS_MODE ?= runtime
 INPUT ?= songs/FallingSlowly/01 - Falling Slowly.flac
 OUTPUT_DIR ?= run_song
 DEVICE ?= auto
+STEMS ?=
 UNMIXX_CHUNK_SECONDS ?= 4
 UNMIXX_OVERLAP_SECONDS ?= 1
 UNMIXX_SILENCE_THRESHOLD_DB ?= -80
@@ -63,15 +65,17 @@ endif
 
 ifeq ($(RESOLVED_PACKAGE_MANAGER),uv)
 PREPARE_ENVIRONMENT = $(UV) sync --upgrade --inexact
-INSTALL_REQUIREMENTS = $(UV) pip install --upgrade -r
+PIP_INSTALL = $(UV) pip install
 RUN_PYTHON = $(UV) run python
 else ifeq ($(RESOLVED_PACKAGE_MANAGER),pip)
 PREPARE_ENVIRONMENT = $(PYTHON) -m pip install --upgrade pip
-INSTALL_REQUIREMENTS = $(PYTHON) -m pip install --upgrade -r
+PIP_INSTALL = $(PYTHON) -m pip install
 RUN_PYTHON = $(PYTHON)
 else
 $(error PACKAGE_MANAGER must be auto, uv, or pip)
 endif
+
+INSTALL_REQUIREMENTS = $(PIP_INSTALL) --upgrade -r
 
 ifeq ($(UNMIXX_REQUIREMENTS_MODE),runtime)
 # UNMIXX's upstream requirements.txt is a frozen author workstation export.
@@ -109,7 +113,7 @@ else
 INSTALL_COLAB_TORCHAUDIO =
 endif
 
-.PHONY: help prepare prepare-game-midi prepare-choir-parts prepare-polyphonic-choir-midi repositories patch-unmixx-requirements dependencies game-dependencies choir-parts-dependencies polyphonic-choir-midi-dependencies download-game-model run-duet duet run-full full run-choir-parts choir-parts run-midi midi run-singing-midi singing-midi run-polyphonic-choir-midi polyphonic-choir-midi
+.PHONY: help prepare prepare-stems prepare-game-midi prepare-choir-parts prepare-polyphonic-choir-midi repositories patch-unmixx-requirements dependencies game-dependencies choir-parts-dependencies polyphonic-choir-midi-dependencies download-game-model run-duet duet run-full full run-stems stems run-choir-parts choir-parts run-midi midi run-singing-midi singing-midi run-polyphonic-choir-midi polyphonic-choir-midi
 
 help:
 	@echo "make prepare    Update separation repositories and install only separation runtime requirements ($(RESOLVED_PACKAGE_MANAGER))."
@@ -117,11 +121,27 @@ help:
 	@echo "make prepare-choir-parts  Additionally install the DPTNet choir-part runtime."
 	@echo "make run-duet   Prepare the environment and run the duet pipeline."
 	@echo "make run-full   Prepare the environment and run the full lead/choir/duet pipeline."
+	@echo 'make run-stems INPUT=... STEMS="vocals piano guitar"  Extract selected song stems into OUTPUT_DIR.'
 	@echo "make run-choir-parts CHOIR_INPUT=...  Split an existing 01_choir_backing.wav into vocal-ensemble parts."
 	@echo "make run-midi MIDI_INPUT=...  Create MIDI from isolated lead or choir-part stems with GAME Large."
 	@echo "make run-polyphonic-choir-midi MIDI_INPUT=...  Create one polyphonic MIDI from an unseparated choir mix."
 
 prepare: repositories patch-unmixx-requirements dependencies
+
+ifeq ($(RESOLVED_PACKAGE_MANAGER),uv)
+STEMS_UV_ENV = "$${VIRTUAL_ENV:-$${UV_PROJECT_ENVIRONMENT:-.venv}}"
+prepare-stems: PREPARE_ENVIRONMENT = test -x $(STEMS_UV_ENV)/bin/python || $(UV) venv $(STEMS_UV_ENV)
+prepare-stems: PIP_INSTALL = $(UV) pip install --python $(STEMS_UV_ENV)/bin/python
+run-stems stems: RUN_PYTHON = $(STEMS_UV_ENV)/bin/python
+endif
+
+prepare-stems:
+	@if ! test -f "$(MSS_REPO)/inference.py"; then \
+		mkdir -p "$(THIRD_PARTY)" && git clone "$(MSS_REPO_URL)" "$(MSS_REPO)"; \
+	fi
+	$(PREPARE_ENVIRONMENT)
+	$(PIP_INSTALL) -r requirements-mss-runtime.txt -r "$(CORE_REQUIREMENTS)"
+	$(INSTALL_COLAB_TORCHAUDIO)
 
 prepare-game-midi: prepare game-dependencies download-game-model
 
@@ -139,7 +159,7 @@ repositories:
 	@if test -d "$(MSS_REPO)/.git"; then \
 		git -C "$(MSS_REPO)" pull --ff-only; \
 	else \
-		git clone https://github.com/ZFTurbo/Music-Source-Separation-Training.git "$(MSS_REPO)"; \
+		git clone "$(MSS_REPO_URL)" "$(MSS_REPO)"; \
 	fi
 	@if test -d "$(GAME_REPO)/.git"; then \
 		git -C "$(GAME_REPO)" pull --ff-only; \
@@ -202,6 +222,14 @@ run-full full: prepare
 		--unmixx-identity-global-min-margin "$(UNMIXX_IDENTITY_GLOBAL_MIN_MARGIN)" \
 		--unmixx-identity-global-switch-penalty "$(UNMIXX_IDENTITY_GLOBAL_SWITCH_PENALTY)" \
 		$(if $(UNMIXX_ALIGNMENT_REVIEW_DIR),--unmixx-alignment-review-dir "$(UNMIXX_ALIGNMENT_REVIEW_DIR)") \
+		--output-dir "$(OUTPUT_DIR)"
+
+run-stems stems: prepare-stems
+	$(RUN_PYTHON) separate_stems.py "$(INPUT)" \
+		--stems "$(STEMS)" \
+		--mss-repo "$(MSS_REPO)" \
+		--cache-dir "$(THIRD_PARTY)/bs-roformer-sw-model" \
+		--device "$(DEVICE)" \
 		--output-dir "$(OUTPUT_DIR)"
 
 run-choir-parts choir-parts: prepare-choir-parts

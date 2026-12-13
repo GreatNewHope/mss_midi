@@ -214,6 +214,23 @@ python pipeline.py already_isolated_vocals.wav \
   --output-dir run_existing_vocals
 ```
 
+## E. Extract selected instrument and vocal stems
+
+Use the six-stem BS-RoFormer SW model on the original song mix:
+
+```bash
+make run-stems INPUT="/path/to/song.mp3" STEMS="vocals piano guitar" OUTPUT_DIR=run_song_stems
+```
+
+Choose any combination of `vocals`, `piano`, `guitar`, `bass`, `drums`, and
+`other`. Separate the names with spaces or commas. `voices` is an alias for
+`vocals`, which contains all singers together. The example writes `vocals.wav`,
+`piano.wav`, and `guitar.wav` directly into `run_song_stems`.
+
+The first run installs the inference dependencies and downloads the model
+checkpoint (about 700 MB) and its config. Later runs reuse both files. Set
+`DEVICE=cpu`, `DEVICE=mps`, or `DEVICE=cuda` to override automatic device selection.
+
 # Final outputs
 
 Outputs depend on the selected mode:
