@@ -122,8 +122,8 @@ prepare`, the Makefile reads its CUDA version and force-installs TorchAudio
 2.11.0 from the corresponding PyTorch CUDA index. TorchAudio 2.11 uses
 PyTorch's stable ABI and supports PyTorch 2.11 and later, including Colab's
 newer PyTorch builds. This prevents a PyPI TorchAudio wheel compiled for a
-different CUDA version from being mixed with Colab's PyTorch. The first `make
-run-*` after this change repairs an already mismatched runtime automatically.
+different CUDA version from being mixed with Colab's PyTorch. The separation
+targets repair an already mismatched runtime during setup.
 
 The UNMIXX patch also skips an eager import of its training-only PyTorch
 Lightning progress-bar utilities. They are not used by inference but otherwise
@@ -132,8 +132,7 @@ TorchVision CUDA builds can fail before separation begins.
 
 The supplied notebook uses these defaults and points UNMIXX at
 `/content/third_party/unmixx`. A Colab GPU runtime is required for practical
-performance. Every `make run-*` target runs `prepare` itself, so no additional
-environment-variable arguments are needed in Colab.
+separation performance. The run targets handle their own setup.
 
 ## 3. Music-Source-Separation-Training
 
@@ -230,6 +229,113 @@ Choose any combination of `vocals`, `piano`, `guitar`, `bass`, `drums`, and
 The first run installs the inference dependencies and downloads the model
 checkpoint (about 700 MB) and its config. Later runs reuse both files. Set
 `DEVICE=cpu`, `DEVICE=mps`, or `DEVICE=cuda` to override automatic device selection.
+
+## F. Transcribe a piano stem and align the score by ear
+
+### 1. Create a first score
+
+Start with the isolated `piano.wav` from `make run-stems`.
+
+```bash
+make run-piano-score PIANO_INPUT="run_falling_slowly/piano.wav" \
+  PIANO_KEY=C PIANO_TIME=common PIANO_TEMPO=69
+```
+
+Transkun v2 detects the notes. PM2S estimates the beat grid and assigns the
+notes to each hand. The command writes two files under `run_piano_score/`:
+
+- `piano.score.mid` preserves the detailed timing from PM2S. Keep this file
+  for re-engraving.
+- `piano.musicxml` is the simplified piano sheet. Open it in MuseScore via
+  **File → Open**.
+
+The sheet uses a grand staff, one printed tempo marking, and an eighth-note
+grid by default. The engraver also estimates one chord symbol per bar when
+enough chord tones are present. Bar 1 starts at the first detected note unless
+you supply an anchor for it.
+
+### 2. Tap the downbeats
+
+If a phrase starts in the middle of an engraved bar, mark its downbeat by
+listening to the original piano stem. A downbeat is beat one of a bar.
+
+```bash
+anchors=$(make tap-piano-anchors PIANO_TAP_INPUT="run_falling_slowly/piano.wav")
+```
+
+| Key | Action |
+| --- | --- |
+| **Space** | Start or pause playback. |
+| **↑** | Mark beat one and advance the bar number. |
+| **↓** | Count the remaining beats of the current bar. |
+| **Backspace** | Undo the last tap. |
+| **q** | Finish and print the anchors. Playback also finishes at the end of the file. |
+
+Tap **↑** for each bar you count in a pass. Only those taps become anchors.
+The controls and playback position appear in the terminal through stderr.
+Stdout contains the comma-separated anchor list, which the command above
+captures in `$anchors`. The player also accepts `.mid` and `.midi` files
+and synthesizes them using their MIDI tempo map.
+
+To retap a section, set `PIANO_TAP_START` in seconds and `PIANO_TAP_BAR` to the
+number of the first bar you intend to tap. This example starts a few seconds
+before bar 30 of *Falling Slowly*. Press **↑** when you hear its downbeat.
+
+```bash
+section=$(make tap-piano-anchors PIANO_TAP_INPUT="run_falling_slowly/piano.wav" \
+  PIANO_TAP_START=103 PIANO_TAP_BAR=30)
+```
+
+### 3. Re-engrave from the MIDI
+
+Keep your key, meter, and tempo settings when applying the anchors. This
+regenerates the MusicXML beside the MIDI without rerunning Transkun or PM2S.
+
+```bash
+make engrave-piano-score PIANO_MIDI="run_piano_score/piano.score.mid" \
+  PIANO_KEY=C PIANO_TIME=common PIANO_TEMPO=69 \
+  PIANO_BAR_ANCHORS="$anchors"
+```
+
+Reopen the updated MusicXML in MuseScore. For a section-only pass, use
+`PIANO_BAR_ANCHORS="$section"`, or replace the corresponding entries in
+your full list before re-engraving. Anchor times and explicit bar numbers
+must increase.
+
+#### Anchor formats
+
+| Input | Meaning |
+| --- | --- |
+| `13=~46.320` | A tap on bar 13 at 46.320 seconds of playback. The engraver looks nearby for a MIDI attack and favors an attack just before the tap to account for reaction time. It keeps the tap time if no attack is close, including on a rest. |
+| `13=0:46` | A whole-second estimate for bar 13. The engraver searches that second for a likely downbeat. It skips an empty second and preserves the later bar numbers. |
+| `0:46` | A whole-second estimate with the bar number inferred from the beat grid. |
+| `13=46.177` | An exact position for bar 13 in seconds. |
+
+The engraver prints the resolved anchors. When the MIDI beat grid disagrees
+with two consecutive tapped bars, it uses the time between the taps to space
+the beats in that bar. If numbered manual anchors substantially disagree with
+the estimated beat count, engraving stops so you can check the numbers.
+Use an anchor for bar 1 to set the first downbeat. Up to one bar of preceding
+piano can be written as a pickup.
+
+#### Score and runtime settings
+
+- `PIANO_KEY` accepts keys such as `C`, `"Bb major"`, or `"F# minor"`.
+  The default uses the first key estimated by PM2S.
+- `PIANO_TIME` accepts `common` for the C symbol, `cut` for cut time, or a
+  numeric meter such as `4/4`, `3/4`, or `6/8`.
+- `PIANO_TEMPO` takes quarter notes per minute. Leave it empty to estimate
+  the printed tempo from the PM2S beat grid.
+- `PIANO_GRID=16` gives the engraver a sixteenth-note grid when the default
+  eighth-note grid merges fast notes.
+- `PIANO_OUTPUT_DIR` sets the output directory for the transcription.
+
+The first transcription run installs its dependencies and downloads the PM2S
+source and checkpoints (about 197 MB for the checkpoints). The default cache
+and environment are under `third_party/piano-score`. The uv setup uses Python
+3.12. With pip, set `PIANO_PYTHON` to a Python 3.12 executable if needed.
+Transkun uses CUDA when available and CPU otherwise. Set `PIANO_DEVICE=cpu`
+to force CPU mode. PM2S runs on CPU.
 
 # Final outputs
 

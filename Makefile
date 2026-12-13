@@ -51,6 +51,21 @@ MIDI_LANGUAGE ?=
 MIDI_BATCH_SIZE ?= 4
 MIDI_TEMPO ?= 120
 MIDI_GLOB ?=
+PIANO_INPUT ?=
+PIANO_OUTPUT_DIR ?= run_piano_score
+PIANO_DEVICE ?= auto
+PIANO_CACHE ?= $(THIRD_PARTY)/piano-score
+PIANO_ENV ?= $(PIANO_CACHE)/.venv
+PIANO_KEY ?= auto
+PIANO_TIME ?= common
+PIANO_TEMPO ?=
+PIANO_GRID ?= 8
+PIANO_BAR_ANCHORS ?=
+PIANO_MIDI ?= $(PIANO_OUTPUT_DIR)/piano.score.mid
+PIANO_TAP_INPUT ?= $(if $(PIANO_INPUT),$(PIANO_INPUT),$(PIANO_MIDI))
+PIANO_TAP_START ?= 0
+PIANO_TAP_BAR ?= 1
+PIANO_NOTATION_FLAGS = --key "$(PIANO_KEY)" --time-signature "$(PIANO_TIME)" --grid "$(PIANO_GRID)" $(if $(PIANO_TEMPO),--tempo "$(PIANO_TEMPO)") $(if $(PIANO_BAR_ANCHORS),--bar-anchors "$(PIANO_BAR_ANCHORS)")
 
 UV_INDEX_STRATEGY=first-index
 UV_INDEX_URL=https://pypi.org/simple
@@ -76,6 +91,16 @@ $(error PACKAGE_MANAGER must be auto, uv, or pip)
 endif
 
 INSTALL_REQUIREMENTS = $(PIP_INSTALL) --upgrade -r
+
+ifeq ($(RESOLVED_PACKAGE_MANAGER),uv)
+PIANO_PYTHON ?= 3.12
+CREATE_PIANO_ENV = $(UV) venv --python "$(PIANO_PYTHON)" "$(PIANO_ENV)"
+INSTALL_PIANO_REQUIREMENTS = $(UV) pip install --python "$(PIANO_ENV)/bin/python"
+else
+PIANO_PYTHON ?= $(PYTHON)
+CREATE_PIANO_ENV = "$(PIANO_PYTHON)" -m venv "$(PIANO_ENV)"
+INSTALL_PIANO_REQUIREMENTS = "$(PIANO_ENV)/bin/python" -m pip install
+endif
 
 ifeq ($(UNMIXX_REQUIREMENTS_MODE),runtime)
 # UNMIXX's upstream requirements.txt is a frozen author workstation export.
@@ -114,6 +139,7 @@ INSTALL_COLAB_TORCHAUDIO =
 endif
 
 .PHONY: help prepare prepare-stems prepare-game-midi prepare-choir-parts prepare-polyphonic-choir-midi repositories patch-unmixx-requirements dependencies game-dependencies choir-parts-dependencies polyphonic-choir-midi-dependencies download-game-model run-duet duet run-full full run-stems stems run-choir-parts choir-parts run-midi midi run-singing-midi singing-midi run-polyphonic-choir-midi polyphonic-choir-midi
+.PHONY: prepare-piano-score run-piano-score engrave-piano-score tap-piano-anchors
 
 help:
 	@echo "make prepare    Update separation repositories and install only separation runtime requirements ($(RESOLVED_PACKAGE_MANAGER))."
@@ -125,6 +151,9 @@ help:
 	@echo "make run-choir-parts CHOIR_INPUT=...  Split an existing 01_choir_backing.wav into vocal-ensemble parts."
 	@echo "make run-midi MIDI_INPUT=...  Create MIDI from isolated lead or choir-part stems with GAME Large."
 	@echo "make run-polyphonic-choir-midi MIDI_INPUT=...  Create one polyphonic MIDI from an unseparated choir mix."
+	@echo "make run-piano-score PIANO_INPUT=...  Transcribe a piano stem into MusicXML for MuseScore."
+	@echo "make engrave-piano-score PIANO_MIDI=...  Regenerate MusicXML from an existing PM2S score MIDI."
+	@echo "make tap-piano-anchors PIANO_TAP_INPUT=...  Play a WAV or MIDI and collect bar anchors."
 
 prepare: repositories patch-unmixx-requirements dependencies
 
@@ -250,6 +279,30 @@ run-polyphonic-choir-midi polyphonic-choir-midi: prepare-polyphonic-choir-midi
 	@test -n "$(MIDI_INPUT)" || (echo "Set MIDI_INPUT to a non-separated choir mix or directory." >&2; exit 2)
 	$(RUN_PYTHON) audio_to_midi.py "$(MIDI_INPUT)" \
 		--output-dir "$(MIDI_OUTPUT_DIR)"
+
+prepare-piano-score:
+	@test -x "$(PIANO_ENV)/bin/python" || $(CREATE_PIANO_ENV)
+	$(INSTALL_PIANO_REQUIREMENTS) -r requirements-piano-score.txt
+
+run-piano-score:
+	@test -f "$(PIANO_INPUT)" || (echo "Set PIANO_INPUT to an existing piano stem audio file." >&2; exit 2)
+	$(MAKE) prepare-piano-score
+	"$(PIANO_ENV)/bin/python" piano_to_score.py "$(PIANO_INPUT)" \
+		--output-dir "$(PIANO_OUTPUT_DIR)" \
+		--cache-dir "$(PIANO_CACHE)" \
+		--device "$(PIANO_DEVICE)" $(PIANO_NOTATION_FLAGS)
+
+engrave-piano-score:
+	@test -f "$(PIANO_MIDI)" || (echo "Set PIANO_MIDI to an existing PM2S score MIDI file." >&2; exit 2)
+	$(MAKE) prepare-piano-score
+	"$(PIANO_ENV)/bin/python" piano_notation.py "$(PIANO_MIDI)" $(PIANO_NOTATION_FLAGS)
+
+tap-piano-anchors:
+	@test -f "$(PIANO_TAP_INPUT)" || (echo "Set PIANO_TAP_INPUT to an existing audio or MIDI file." >&2; exit 2)
+	@test -x "$(PIANO_ENV)/bin/python" || $(CREATE_PIANO_ENV) >&2
+	@$(INSTALL_PIANO_REQUIREMENTS) -r requirements-piano-tap.txt >&2
+	@"$(PIANO_ENV)/bin/python" tap_piano_anchors.py "$(PIANO_TAP_INPUT)" \
+		--start "$(PIANO_TAP_START)" --bar "$(PIANO_TAP_BAR)"
 
 clean:
 	rm -rf *.egg-info

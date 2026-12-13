@@ -1,0 +1,9 @@
+transkun==2.0.1
+soundfile
+soxr
+music21>=9.9,<11
+numpy
+# PM2S inference imports these directly.
+mido
+pandas
+pretty-midi

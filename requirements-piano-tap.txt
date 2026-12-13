@@ -1,0 +1,4 @@
+numpy
+pretty-midi
+sounddevice
+soundfile
