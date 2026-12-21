@@ -51,6 +51,11 @@ MIDI_LANGUAGE ?=
 MIDI_BATCH_SIZE ?= 4
 MIDI_TEMPO ?= 120
 MIDI_GLOB ?=
+GUITAR_INPUT ?=
+GUITAR_MIDI ?= guitar_midi/guitar.mid
+GUITAR_MODEL ?= medium
+GUITAR_INSTRUMENTS ?= acoustic_guitar,clean_electric_guitar,distorted_electric_guitar
+MUSCRIPTOR ?= $(UV) tool run $(if $(wildcard .env),--env-file .env) --index "$(UV_INDEX_URL)" --python 3.12 muscriptor@0.4.0
 PIANO_INPUT ?=
 PIANO_OUTPUT_DIR ?= run_piano_score
 PIANO_DEVICE ?= auto
@@ -140,6 +145,7 @@ endif
 
 .PHONY: help prepare prepare-stems prepare-game-midi prepare-choir-parts prepare-polyphonic-choir-midi repositories patch-unmixx-requirements dependencies game-dependencies choir-parts-dependencies polyphonic-choir-midi-dependencies download-game-model run-duet duet run-full full run-stems stems run-choir-parts choir-parts run-midi midi run-singing-midi singing-midi run-polyphonic-choir-midi polyphonic-choir-midi
 .PHONY: prepare-piano-score run-piano-score engrave-piano-score tap-piano-anchors
+.PHONY: run-guitar-midi guitar-to-midi
 
 help:
 	@echo "make prepare    Update separation repositories and install only separation runtime requirements ($(RESOLVED_PACKAGE_MANAGER))."
@@ -151,6 +157,7 @@ help:
 	@echo "make run-choir-parts CHOIR_INPUT=...  Split an existing 01_choir_backing.wav into vocal-ensemble parts."
 	@echo "make run-midi MIDI_INPUT=...  Create MIDI from isolated lead or choir-part stems with GAME Large."
 	@echo "make run-polyphonic-choir-midi MIDI_INPUT=...  Create one polyphonic MIDI from an unseparated choir mix."
+	@echo "make run-guitar-midi GUITAR_INPUT=...  Transcribe an isolated guitar stem to MIDI with MuScriptor."
 	@echo "make run-piano-score PIANO_INPUT=...  Transcribe a piano stem into MusicXML for MuseScore."
 	@echo "make engrave-piano-score PIANO_MIDI=...  Regenerate MusicXML from an existing PM2S score MIDI."
 	@echo "make tap-piano-anchors PIANO_TAP_INPUT=...  Play a WAV or MIDI and collect bar anchors."
@@ -279,6 +286,13 @@ run-polyphonic-choir-midi polyphonic-choir-midi: prepare-polyphonic-choir-midi
 	@test -n "$(MIDI_INPUT)" || (echo "Set MIDI_INPUT to a non-separated choir mix or directory." >&2; exit 2)
 	$(RUN_PYTHON) audio_to_midi.py "$(MIDI_INPUT)" \
 		--output-dir "$(MIDI_OUTPUT_DIR)"
+
+run-guitar-midi guitar-to-midi:
+	@test -f "$(GUITAR_INPUT)" || (echo "Set GUITAR_INPUT to an existing guitar stem audio file." >&2; exit 2)
+	@mkdir -p "$$(dirname -- "$(GUITAR_MIDI)")"
+	$(MUSCRIPTOR) transcribe --format midi --output "$(GUITAR_MIDI)" \
+		--model "$(GUITAR_MODEL)" --device "$(DEVICE)" \
+		--instruments "$(GUITAR_INSTRUMENTS)" -- "$(GUITAR_INPUT)"
 
 prepare-piano-score:
 	@test -x "$(PIANO_ENV)/bin/python" || $(CREATE_PIANO_ENV)

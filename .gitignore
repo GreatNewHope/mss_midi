@@ -2,4 +2,5 @@ songs
 /third_party/
 *.egg-info
 .venv
+/.env
 run_*

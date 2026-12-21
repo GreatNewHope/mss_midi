@@ -733,6 +733,43 @@ Both routes estimate notes and timing, not lyrics or singer identity. Treat the
 output as editable MIDI; review sustained notes, re-attacks, vocal slides, and
 closely voiced harmony in a DAW or notation editor.
 
+## Guitar stem to MIDI
+
+If you are starting from a full mix, extract `guitar.wav` with the six-stem
+BS-RoFormer SW model:
+
+```bash
+make run-stems INPUT="/path/to/song.mp3" STEMS=guitar OUTPUT_DIR=run_song_stems
+```
+
+Before the first transcription, accept the license for the
+[MuScriptor Medium weights](https://huggingface.co/MuScriptor/muscriptor-medium).
+For local authentication, create a `.env` file next to the Makefile with a
+[Hugging Face read token](https://huggingface.co/settings/tokens):
+
+```dotenv
+HF_TOKEN=hf_your_read_token
+```
+
+Git ignores `.env`, and the default `uv` command loads it when present. An
+`HF_TOKEN` already exported in your shell takes precedence. You can also
+authenticate with `uvx hf auth login`. MuScriptor downloads and caches the model
+on first use.
+
+On Apple Silicon, set `DEVICE=mps` to run transcription on the GPU:
+
+```bash
+make run-guitar-midi GUITAR_INPUT="run_song_stems/guitar.wav" \
+  GUITAR_MIDI="run_song_stems/guitar.mid" DEVICE=mps
+```
+
+The target uses an isolated `uv` tool environment and writes
+`guitar_midi/guitar.mid` by default. It allows acoustic, clean electric, and
+distorted electric guitar. For an acoustic-only transcription, set
+`GUITAR_INSTRUMENTS=acoustic_guitar`. Use `GUITAR_MODEL=small` for CPU inference
+or `GUITAR_MODEL=large` to select the larger model, and accept the license for
+the selected weights. Omit `DEVICE` for automatic device selection.
+
 # Troubleshooting
 
 ## Mega53 runs out of VRAM
