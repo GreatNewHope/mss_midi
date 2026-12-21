@@ -19,7 +19,14 @@ from tempfile import TemporaryDirectory
 import mido
 import pretty_midi
 
-from guitar_rhythm import DIVISIONS, BarGrid, divide_duration, parse_meter, read_bars
+from guitar_rhythm import (
+    DIVISIONS,
+    Bar,
+    BarGrid,
+    divide_duration,
+    parse_meter,
+    read_bars,
+)
 
 FRET_RANGES = ((0, 3), (3, 5), (5, 7), (7, 9), (9, 12))
 STANDARD_TUNING = (40, 45, 50, 55, 59, 64)
@@ -156,6 +163,35 @@ def read_hints(path: Path) -> list[tuple[float, int]]:
             )
         hints[time] = position
     return sorted(hints.items())
+
+
+def align_taps(
+    bars: list[Bar],
+    hints: list[tuple[float, int]],
+    audio_path: Path,
+    midi_path: Path,
+    window: float,
+) -> tuple[list[Bar], list[tuple[float, int]]]:
+    from guitar_sync import find_transient
+
+    midi_offset = audio_to_midi_offset(midi_path)
+    transient = find_transient(
+        audio_path, bars[0].milliseconds / 1000 - midi_offset, window
+    )
+    midi_anchor = round((transient + midi_offset) * 1000)
+    if midi_anchor < 0:
+        raise ValueError("The sync transient precedes the MIDI timeline.")
+    bar_shift = midi_anchor - bars[0].milliseconds
+    print(
+        f"Sync transient {transient:.3f}s in source audio. Barline taps shifted {bar_shift / 1000:+.3f}s."
+    )
+    if hints:
+        hand_shift = midi_anchor / 1000 - hints[0][0]
+        hints = [
+            (round(seconds + hand_shift, 6), position) for seconds, position in hints
+        ]
+        print(f"Hand-position taps shifted {hand_shift:+.3f}s.")
+    return [Bar(bar.milliseconds + bar_shift, bar.meter) for bar in bars], hints
 
 
 @dataclass(frozen=True)
@@ -532,6 +568,15 @@ def main() -> None:
     parser.add_argument("--positions", type=Path, help="Position taps JSON path")
     parser.add_argument("--barlines", type=Path, help="Barline taps JSON path")
     parser.add_argument(
+        "--sync-audio", type=Path, help="Original audio for transient alignment"
+    )
+    parser.add_argument(
+        "--sync-window",
+        type=float,
+        default=1.5,
+        help="Search radius around the first bar tap in seconds",
+    )
+    parser.add_argument(
         "--meter", default="4/4", help="Initial meter when tapping barlines"
     )
     parser.add_argument("--output", type=Path, help="Tablature MusicXML path")
@@ -607,15 +652,23 @@ def main() -> None:
             hints = (
                 read_hints(positions) if args.positions or positions.exists() else []
             )
-            fingerings = choose_fingerings(attacks, tuning, hints, args.max_fret)
             grid = None
             if args.barlines or barlines.exists():
                 bars = read_bars(barlines)
+                if args.sync_audio is not None:
+                    bars, hints = align_taps(
+                        bars, hints, args.sync_audio, args.midi, args.sync_window
+                    )
                 times, tempi = midi.get_tempo_changes()
                 tempo = tempi[bisect_right(times, bars[0].milliseconds / 1000) - 1]
                 grid = BarGrid.through(
                     bars, max(attack.end for attack in attacks), 60_000 / tempo
                 )
+            elif args.sync_audio is not None:
+                raise ValueError(
+                    "Transient alignment needs a barline file with the first downbeat."
+                )
+            fingerings = choose_fingerings(attacks, tuning, hints, args.max_fret)
             write_atomic(
                 output, tablature(attacks, fingerings, tuning, args.midi.stem, grid)
             )

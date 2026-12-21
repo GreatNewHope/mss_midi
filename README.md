@@ -830,17 +830,31 @@ if present. You can edit the timestamps directly, keeping barlines in order.
 
 Start the video in its player, switch to the terminal, and run either tapping
 target with `GUITAR_SILENT=1`. The terminal starts a silent timer when it is
-ready for taps. Set `GUITAR_TIMER_START` to the video's elapsed time at that
-moment. It defaults to zero. Use the same video timeline as the transcribed
-audio so the tapper can apply MuScriptor's saved offset.
+ready for taps. Restart the video for the second pass. In the hand-position
+pass, tap the initial position on the same downbeat you mark first in the
+barline pass. After that, tap the hand changes as usual. Use **q** to finish
+and save, or Backspace to undo the last tap.
 
 ```bash
-make tap-guitar-positions GUITAR_MIDI="guitar.mid" GUITAR_SILENT=1 GUITAR_TIMER_START=2.5
-make tap-guitar-barlines GUITAR_MIDI="guitar.mid" GUITAR_SILENT=1 GUITAR_TIMER_START=2.5 GUITAR_METER=12/8
+make tap-guitar-positions GUITAR_MIDI="guitar.mid" GUITAR_SILENT=1
+make tap-guitar-barlines GUITAR_MIDI="guitar.mid" GUITAR_SILENT=1 GUITAR_METER=12/8
 ```
 
-Restart the video for the second pass and set the start time for that run.
-Use **q** to finish and save. Backspace still undoes the last tap.
+When engraving, give `GUITAR_SYNC_AUDIO` the recording on the same timeline
+as the video and the source used for transcription:
+
+```bash
+make engrave-guitar-tab GUITAR_MIDI="guitar.mid" \
+  GUITAR_SYNC_AUDIO="songs/Gihm/Mirador.mp3" GUITAR_TUNING='FADGBE'
+```
+
+The engraver finds a prominent transient within 1.5 seconds of the first bar
+tap and uses it to align the first tap of each pass independently. It shifts
+the rest of each pass by that pass's offset, preserving the intervals between
+taps. MuScriptor's saved audio-to-MIDI offset is included. The JSON files
+retain the original tap times. Set `GUITAR_SYNC_WINDOW` to change the search
+radius in seconds. You can still supply `GUITAR_TIMER_START` as a coarse
+starting offset if you started the video well before switching to the terminal.
 
 #### 3. Engrave from either or both files
 
