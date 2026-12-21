@@ -56,6 +56,18 @@ GUITAR_MIDI ?= guitar_midi/guitar.mid
 GUITAR_MODEL ?= medium
 GUITAR_INSTRUMENTS ?= acoustic_guitar,clean_electric_guitar,distorted_electric_guitar
 MUSCRIPTOR ?= $(UV) tool run $(if $(wildcard .env),--env-file .env) --index "$(UV_INDEX_URL)" --python 3.12 muscriptor@0.4.0
+GUITAR_TUNING ?= EADGBE
+GUITAR_MAX_FRET ?= 24
+GUITAR_TAP_INPUT ?= $(if $(GUITAR_INPUT),$(GUITAR_INPUT),$(GUITAR_MIDI))
+GUITAR_SILENT ?= 0
+GUITAR_TIMER_START ?= 0
+GUITAR_PLAYBACK_FLAGS = $(if $(filter 1 true yes,$(GUITAR_SILENT)),--silent --timer-start "$(GUITAR_TIMER_START)",--playback "$(GUITAR_TAP_INPUT)")
+GUITAR_POSITIONS ?=
+GUITAR_BARLINES ?=
+GUITAR_METER ?= 4/4
+GUITAR_TAB ?=
+GUITAR_TAB_PYTHON ?= $(UV) run --no-project --python 3.12 --index "$(UV_INDEX_URL)" --with-requirements requirements-piano-tap.txt python
+GUITAR_TAB_FLAGS = --tuning "$(GUITAR_TUNING)" --max-fret "$(GUITAR_MAX_FRET)" --meter "$(GUITAR_METER)" $(if $(GUITAR_POSITIONS),--positions "$(GUITAR_POSITIONS)") $(if $(GUITAR_BARLINES),--barlines "$(GUITAR_BARLINES)") $(if $(GUITAR_TAB),--output "$(GUITAR_TAB)")
 PIANO_INPUT ?=
 PIANO_OUTPUT_DIR ?= run_piano_score
 PIANO_DEVICE ?= auto
@@ -145,7 +157,7 @@ endif
 
 .PHONY: help prepare prepare-stems prepare-game-midi prepare-choir-parts prepare-polyphonic-choir-midi repositories patch-unmixx-requirements dependencies game-dependencies choir-parts-dependencies polyphonic-choir-midi-dependencies download-game-model run-duet duet run-full full run-stems stems run-choir-parts choir-parts run-midi midi run-singing-midi singing-midi run-polyphonic-choir-midi polyphonic-choir-midi
 .PHONY: prepare-piano-score run-piano-score engrave-piano-score tap-piano-anchors
-.PHONY: run-guitar-midi guitar-to-midi
+.PHONY: run-guitar-midi guitar-to-midi run-guitar-tab tap-guitar-positions tap-guitar-barlines engrave-guitar-tab
 
 help:
 	@echo "make prepare    Update separation repositories and install only separation runtime requirements ($(RESOLVED_PACKAGE_MANAGER))."
@@ -158,6 +170,10 @@ help:
 	@echo "make run-midi MIDI_INPUT=...  Create MIDI from isolated lead or choir-part stems with GAME Large."
 	@echo "make run-polyphonic-choir-midi MIDI_INPUT=...  Create one polyphonic MIDI from an unseparated choir mix."
 	@echo "make run-guitar-midi GUITAR_INPUT=...  Transcribe an isolated guitar stem to MIDI with MuScriptor."
+	@echo "make run-guitar-tab GUITAR_MIDI=... GUITAR_TUNING=EADGBE  Tap guitar positions during playback and engrave tab."
+	@echo "make tap-guitar-positions GUITAR_MIDI=...  Save hand-position taps for later engraving."
+	@echo "make tap-guitar-barlines GUITAR_MIDI=... GUITAR_METER=12/8  Tap the first beat of each bar."
+	@echo "make engrave-guitar-tab GUITAR_MIDI=...  Engrave tab using saved position and barline taps."
 	@echo "make run-piano-score PIANO_INPUT=...  Transcribe a piano stem into MusicXML for MuseScore."
 	@echo "make engrave-piano-score PIANO_MIDI=...  Regenerate MusicXML from an existing PM2S score MIDI."
 	@echo "make tap-piano-anchors PIANO_TAP_INPUT=...  Play a WAV or MIDI and collect bar anchors."
@@ -293,6 +309,16 @@ run-guitar-midi guitar-to-midi:
 	$(MUSCRIPTOR) transcribe --format midi --output "$(GUITAR_MIDI)" \
 		--model "$(GUITAR_MODEL)" --device "$(DEVICE)" \
 		--instruments "$(GUITAR_INSTRUMENTS)" -- "$(GUITAR_INPUT)"
+
+run-guitar-tab: GUITAR_TAB_ACTION = run
+tap-guitar-positions: GUITAR_TAB_ACTION = tap
+tap-guitar-barlines: GUITAR_TAB_ACTION = tap-bars
+engrave-guitar-tab: GUITAR_TAB_ACTION = engrave
+
+run-guitar-tab tap-guitar-positions tap-guitar-barlines engrave-guitar-tab:
+	@test -f "$(GUITAR_MIDI)" || (echo "Set GUITAR_MIDI to an existing guitar MIDI file." >&2; exit 2)
+	$(GUITAR_TAB_PYTHON) guitar_tab.py $(GUITAR_TAB_ACTION) "$(GUITAR_MIDI)" \
+		$(GUITAR_PLAYBACK_FLAGS) $(GUITAR_TAB_FLAGS)
 
 prepare-piano-score:
 	@test -x "$(PIANO_ENV)/bin/python" || $(CREATE_PIANO_ENV)

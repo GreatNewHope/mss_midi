@@ -8,28 +8,34 @@ import os
 import select
 import sys
 import termios
+import time
 import tty
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
-import sounddevice as sd
-import soundfile as sf
+if TYPE_CHECKING:
+    import numpy as np
 
-KEYS = {
-    b"\x1b[A": "bar",
-    b"\x1bOA": "bar",
-    b"\x1b[B": "beat",
-    b"\x1bOB": "beat",
+PLAYBACK_KEYS = {
     b" ": "play",
     b"\x7f": "undo",
     b"\x08": "undo",
     b"q": "quit",
 }
+KEYS = {
+    **PLAYBACK_KEYS,
+    b"\x1b[A": "bar",
+    b"\x1bOA": "bar",
+    b"\x1b[B": "beat",
+    b"\x1bOB": "beat",
+}
 
 
 def load_samples(path: Path) -> tuple[np.ndarray, int]:
     if path.suffix.lower() in {".mid", ".midi"}:
+        import numpy as np
         import pretty_midi
 
         sample_rate = 44100
@@ -40,6 +46,8 @@ def load_samples(path: Path) -> tuple[np.ndarray, int]:
             wave=lambda phase: np.sin(phase) + 0.4 * np.sin(2 * phase),
         )
         return samples.astype(np.float32)[:, None], sample_rate
+
+    import soundfile as sf
 
     samples, sample_rate = sf.read(path, dtype="float32", always_2d=True)
     if samples.shape[1] > 2:
@@ -63,6 +71,8 @@ class Playback:
         self.scheduled = (start, timing.outputBufferDacTime)
         self.cursor = stop
         if stop == len(self.samples):
+            import sounddevice as sd
+
             raise sd.CallbackStop
 
     def position(self, stream_time: float) -> float:
@@ -77,50 +87,76 @@ class Playback:
         )
 
 
-def decode_keys(buffer: bytes) -> tuple[list[str], bytes]:
+def decode_keys(
+    buffer: bytes, bindings: dict[bytes, str] = KEYS
+) -> tuple[list[str], bytes]:
     actions = []
     while buffer:
-        match = next((key for key in KEYS if buffer.startswith(key)), None)
+        match = next((key for key in bindings if buffer.startswith(key)), None)
         if match is not None:
-            actions.append(KEYS[match])
+            actions.append(bindings[match])
             buffer = buffer[len(match) :]
-        elif any(key.startswith(buffer) for key in KEYS):
+        elif any(key.startswith(buffer) for key in bindings):
             break
         else:
             buffer = buffer[1:]
     return actions, buffer
 
 
-def tap(playback: Playback, first_bar: int) -> list[list[int]]:
-    bars: list[list[int]] = []
-    pending = b""
-    paused = True
-    print(
-        "Space play/pause | ↑ bar start | ↓ next beat | Backspace undo | q finish",
-        file=sys.stderr,
-    )
-    with (
-        open("/dev/tty", "rb", buffering=0) as terminal,
-        closing(
+@contextmanager
+def audio_stream(playback: Playback):
+    import sounddevice as sd
+
+    try:
+        with closing(
             sd.OutputStream(
                 samplerate=playback.sample_rate,
                 channels=playback.samples.shape[1],
                 dtype="float32",
                 callback=playback.callback,
             )
-        ) as stream,
+        ) as stream:
+            yield stream
+    except sd.PortAudioError as error:
+        raise RuntimeError(f"Audio playback failed: {error}") from error
+
+
+def playback_actions(
+    playback: Playback | None,
+    bindings: dict[bytes, str],
+    describe: Callable[[], str],
+    *,
+    autoplay: bool = False,
+    timer_start: float = 0.0,
+) -> Iterator[tuple[str, float, bool]]:
+    """Yield timestamped actions against an audio stream or a silent clock."""
+    pending = b""
+    paused = playback is not None and not autoplay
+    with (
+        open("/dev/tty", "rb", buffering=0) as terminal,
+        audio_stream(playback) if playback is not None else nullcontext() as stream,
     ):
         fd = terminal.fileno()
         terminal_settings = termios.tcgetattr(fd)
         previous_status = ""
         try:
             tty.setcbreak(fd)
-            while paused or stream.active:
-                position = playback.position(stream.time)
-                state = "Paused " if paused else "Playing"
-                beat = len(bars[-1]) if bars else 0
-                bar = first_bar + max(0, len(bars) - 1)
-                status = f"{state} {position:7.2f}s | Bar {bar} | Beat {beat}"
+            started_at = time.monotonic()
+            if autoplay and stream is not None:
+                stream.start()
+
+            def position():
+                if playback is None:
+                    return timer_start + time.monotonic() - started_at
+                return playback.position(stream.time)
+
+            while stream is None or paused or stream.active:
+                state = (
+                    "Timer  "
+                    if stream is None
+                    else ("Paused " if paused else "Playing")
+                )
+                status = f"{state} {position():7.2f}s | {describe()}"
                 if status != previous_status:
                     print(f"\r{status}\x1b[K", end="", file=sys.stderr, flush=True)
                     previous_status = status
@@ -128,13 +164,14 @@ def tap(playback: Playback, first_bar: int) -> list[list[int]]:
                     continue
                 data = os.read(fd, 128)
                 if not data:
-                    return bars
-                actions, pending = decode_keys(pending + data)
+                    return
+                actions, pending = decode_keys(pending + data, bindings)
                 for action in actions:
-                    position = playback.position(stream.time)
                     if action == "quit":
-                        return bars
+                        return
                     if action == "play":
+                        if playback is None:
+                            continue
                         if paused and playback.cursor < len(playback.samples):
                             playback.resume_frame = playback.cursor
                             stream.start()
@@ -143,19 +180,37 @@ def tap(playback: Playback, first_bar: int) -> list[list[int]]:
                             stream.stop()
                             playback.scheduled = None
                             paused = True
-                    elif action == "undo" and bars:
-                        bars[-1].pop()
-                        if not bars[-1]:
-                            bars.pop()
-                    elif not paused and action == "bar":
-                        milliseconds = round(position * 1000)
-                        if not bars or milliseconds > bars[-1][0]:
-                            bars.append([milliseconds])
-                    elif not paused and action == "beat" and bars:
-                        bars[-1].append(round(position * 1000))
+                    else:
+                        yield action, position(), paused
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, terminal_settings)
             print("\r\x1b[K", end="", file=sys.stderr, flush=True)
+
+
+def tap(playback: Playback, first_bar: int) -> list[list[int]]:
+    bars: list[list[int]] = []
+
+    def describe():
+        beat = len(bars[-1]) if bars else 0
+        bar = first_bar + max(0, len(bars) - 1)
+        return f"Bar {bar} | Beat {beat}"
+
+    print(
+        "Space play/pause | ↑ bar start | ↓ next beat | Backspace undo | q finish",
+        file=sys.stderr,
+    )
+    with closing(playback_actions(playback, KEYS, describe)) as actions:
+        for action, position, paused in actions:
+            if action == "undo" and bars:
+                bars[-1].pop()
+                if not bars[-1]:
+                    bars.pop()
+            elif not paused and action == "bar":
+                milliseconds = round(position * 1000)
+                if not bars or milliseconds > bars[-1][0]:
+                    bars.append([milliseconds])
+            elif not paused and action == "beat" and bars:
+                bars[-1].append(round(position * 1000))
     return bars
 
 
@@ -182,7 +237,7 @@ def main() -> None:
         bars = tap(Playback(samples, sample_rate, start_frame), args.bar)
     except KeyboardInterrupt:
         parser.exit(130)
-    except (OSError, RuntimeError, ValueError, sd.PortAudioError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Could not tap piano anchors: {error}\n")
     if bars:
         print(

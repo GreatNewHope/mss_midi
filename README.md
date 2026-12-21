@@ -770,6 +770,100 @@ distorted electric guitar. For an acoustic-only transcription, set
 or `GUITAR_MODEL=large` to select the larger model, and accept the license for
 the selected weights. Omit `DEVICE` for automatic device selection.
 
+### Engrave guitar tablature with separate position and barline passes
+
+Start with the transcribed MIDI. To listen to the original guitar recording
+while you tap, pass it as `GUITAR_TAP_INPUT`. Use the same audio that went into
+MuScriptor so its timing matches the MIDI. Without that argument, the command
+plays the MIDI, or uses `GUITAR_INPUT` if you supplied it.
+
+#### 1. Tap the hand positions
+
+```bash
+make tap-guitar-positions GUITAR_MIDI="run_song_stems/guitar.mid" \
+  GUITAR_TAP_INPUT="run_song_stems/guitar.wav"
+```
+
+Playback starts automatically. Press a key when the hand enters a new range.
+
+| Key | Fret range |
+| --- | --- |
+| 1 | 0–3 |
+| 2 | 3–5 |
+| 3 | 5–7 |
+| 4 | 7–9 |
+| 5 | 9–12 |
+
+Each tap guides the notes from that point until the next tap. The engraver can
+use open strings or go outside a tapped range to preserve a note or chord.
+The taps are saved to `guitar.positions.json` next to the MIDI.
+
+#### 2. Tap the first beat of each bar
+
+```bash
+make tap-guitar-barlines GUITAR_MIDI="run_song_stems/guitar.mid" \
+  GUITAR_TAP_INPUT="run_song_stems/guitar.wav" GUITAR_METER=12/8
+```
+
+Press **1** or **↑** on each downbeat. In either pass, use Space to pause or
+resume, Backspace to undo, and **q** to save and finish early.
+
+The barline pass writes `guitar.barlines.json`. Set the initial meter with
+`GUITAR_METER` (default `4/4`). In the JSON, add a `meter` at each change.
+Following bars inherit the most recent meter. For example, bar 3 changes to
+3/4 here:
+
+```json
+[
+  {"seconds": 0.240, "meter": "12/8"},
+  {"seconds": 2.640},
+  {"seconds": 5.040, "meter": "3/4"},
+  {"seconds": 6.840}
+]
+```
+
+Both JSON files store MIDI playback seconds. When you tap along to the
+original recording, the tapper applies MuScriptor's saved audio-to-MIDI offset
+if present. You can edit the timestamps directly, keeping barlines in order.
+
+#### Tap along to an external video in either pass
+
+Start the video in its player, switch to the terminal, and run either tapping
+target with `GUITAR_SILENT=1`. The terminal starts a silent timer when it is
+ready for taps. Set `GUITAR_TIMER_START` to the video's elapsed time at that
+moment. It defaults to zero. Use the same video timeline as the transcribed
+audio so the tapper can apply MuScriptor's saved offset.
+
+```bash
+make tap-guitar-positions GUITAR_MIDI="guitar.mid" GUITAR_SILENT=1 GUITAR_TIMER_START=2.5
+make tap-guitar-barlines GUITAR_MIDI="guitar.mid" GUITAR_SILENT=1 GUITAR_TIMER_START=2.5 GUITAR_METER=12/8
+```
+
+Restart the video for the second pass and set the start time for that run.
+Use **q** to finish and save. Backspace still undoes the last tap.
+
+#### 3. Engrave from either or both files
+
+```bash
+make engrave-guitar-tab GUITAR_MIDI="run_song_stems/guitar.mid" GUITAR_TUNING='FAC#GCE'
+```
+
+Give the tuning low string to high string. The default is `EADGBE`. You can
+specify octaves, for example `F2 A2 C#3 G3 C4 E4`. Set `GUITAR_MAX_FRET`
+to match your guitar if it differs from the default limit of 24.
+
+Open the resulting `guitar.tab.musicxml` in MuseScore. With barline taps, the
+engraver uses each interval between taps as a bar, writes the meter changes,
+and rounds attacks and releases to the nearest 32nd-note grid for the tab.
+Simultaneous attacks share a chord duration, and the final tapped meter and
+estimated tempo continue past the last tap. Without a barline file the tab is
+unmetered. The MIDI keeps the original playback timing.
+
+Re-run engraving after editing either JSON file. Set `GUITAR_POSITIONS`,
+`GUITAR_BARLINES`, or `GUITAR_TAB` to use different paths. The
+`run-guitar-tab` shortcut captures hand positions and then engraves using
+any barline file already present.
+
 # Troubleshooting
 
 ## Mega53 runs out of VRAM
