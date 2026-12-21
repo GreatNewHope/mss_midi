@@ -98,6 +98,12 @@ class BarGrid:
         )
         return self.ticks[index] + round(fraction * self.bars[index].ticks)
 
+    def quarter_bpm(self, tick: int) -> float:
+        """Return the playback tempo of the bar containing this score tick."""
+        index = max(0, min(bisect_right(self.ticks, tick) - 1, len(self.times) - 2))
+        milliseconds = self.times[index + 1] - self.times[index]
+        return 60_000 * self.bars[index].ticks / (DIVISIONS * milliseconds)
+
 
 NOTE_VALUES = (
     (32, "whole"),

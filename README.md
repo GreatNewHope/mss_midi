@@ -855,6 +855,8 @@ to match your guitar if it differs from the default limit of 24.
 Open the resulting `guitar.tab.musicxml` in MuseScore. With barline taps, the
 engraver uses each interval between taps as a bar, writes the meter changes,
 and rounds attacks and releases to the nearest 32nd-note grid for the tab.
+Score playback uses a tempo for each bar based on its meter and elapsed time
+between taps. Tempo changes are stored without printed metronome markings.
 Simultaneous attacks share a chord duration, and the final tapped meter and
 estimated tempo continue past the last tap. Without a barline file the tab is
 unmetered. The MIDI keeps the original playback timing.

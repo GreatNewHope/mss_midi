@@ -165,6 +165,35 @@ class Attack:
     pitches: tuple[int, ...]
 
 
+def load_guitar_midi(path: Path) -> pretty_midi.PrettyMIDI:
+    midi = mido.MidiFile(path)
+    if midi.type == 1 and len(midi.tracks) > 1:
+        timing_types = {"set_tempo", "time_signature", "key_signature"}
+        conductor_events = set()
+        tick = 0
+        for message in midi.tracks[0]:
+            tick += message.time
+            if message.type in timing_types:
+                conductor_events.add((tick, tuple(message.bytes())))
+
+        # MuScriptor repeats tempo events on the instrument tracks for some
+        # notation editors. Remove exact copies in memory, preserving note ticks.
+        for index, track in enumerate(midi.tracks[1:], 1):
+            filtered = mido.MidiTrack()
+            tick = previous_tick = 0
+            for message in track:
+                tick += message.time
+                if (
+                    message.type in timing_types
+                    and (tick, tuple(message.bytes())) in conductor_events
+                ):
+                    continue
+                filtered.append(message.copy(time=tick - previous_tick))
+                previous_tick = tick
+            midi.tracks[index] = filtered
+    return pretty_midi.PrettyMIDI(mido_object=midi)
+
+
 def load_attacks(midi: pretty_midi.PrettyMIDI) -> list[Attack]:
     notes = sorted(
         (round(note.start * 1000), note.pitch, round(note.end * 1000))
@@ -439,6 +468,7 @@ def write_metered(part, entries, tuning, grid: BarGrid) -> None:
         end += bar_ticks
     index = 0
     previous_meter = None
+    previous_tempo = None
     for number, start, end, meter in measures:
         measure = ET.SubElement(part, "measure", number=str(number))
         if number == 0:
@@ -446,6 +476,11 @@ def write_metered(part, entries, tuning, grid: BarGrid) -> None:
         if meter != previous_meter:
             add_attributes(measure, tuning if previous_meter is None else None, meter)
         previous_meter = meter
+        # MusicXML tempo uses quarter notes per minute, including in compound meter.
+        tempo = f"{grid.quarter_bpm(start):.6f}"
+        if tempo != previous_tempo:
+            ET.SubElement(measure, "sound", tempo=tempo)
+            previous_tempo = tempo
         index = write_measure_notes(measure, attacks, index, start, end)
 
 
@@ -567,7 +602,7 @@ def main() -> None:
                 write_atomic(positions, json.dumps(data, indent=2) + "\n")
                 print(f"Saved {len(taps)} position taps to {positions}.")
         if args.command in {"run", "engrave"}:
-            midi = pretty_midi.PrettyMIDI(str(args.midi))
+            midi = load_guitar_midi(args.midi)
             attacks = load_attacks(midi)
             hints = (
                 read_hints(positions) if args.positions or positions.exists() else []
