@@ -512,16 +512,25 @@ def write_metered(part, entries, tuning, grid: BarGrid) -> None:
         if meter != previous_meter:
             add_attributes(measure, tuning if previous_meter is None else None, meter)
         previous_meter = meter
-        # MusicXML tempo uses quarter notes per minute, including in compound meter.
-        tempo = f"{grid.quarter_bpm(start):.6f}"
+        # Match Guitar Pro's whole-number quarter-note tempo directives.
+        tempo = str(max(1, round(grid.quarter_bpm(start))))
         if tempo != previous_tempo:
-            ET.SubElement(measure, "sound", tempo=tempo)
+            direction = ET.SubElement(measure, "direction", directive="yes")
+            if previous_tempo is not None:
+                direction.set("placement", "above")
+            direction_type = ET.SubElement(direction, "direction-type")
+            metronome = ET.SubElement(
+                direction_type, "metronome", {"default-y": "40", "parentheses": "no"}
+            )
+            ET.SubElement(metronome, "beat-unit").text = "quarter"
+            ET.SubElement(metronome, "per-minute").text = tempo
+            ET.SubElement(direction, "sound", tempo=tempo)
             previous_tempo = tempo
         index = write_measure_notes(measure, attacks, index, start, end)
 
 
 def tablature(attacks, fingerings, tuning, title, grid=None) -> str:
-    score = ET.Element("score-partwise", version="4.0")
+    score = ET.Element("score-partwise", version="2.0")
     ET.SubElement(score, "movement-title").text = title
     score_part = ET.SubElement(
         ET.SubElement(score, "part-list"), "score-part", id="Guitar"
@@ -536,6 +545,8 @@ def tablature(attacks, fingerings, tuning, title, grid=None) -> str:
     ET.indent(score)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 2.0 Partwise//EN" '
+        '"http://www.musicxml.org/dtds/2.0/partwise.dtd">\n'
         + ET.tostring(score, encoding="unicode")
         + "\n"
     )

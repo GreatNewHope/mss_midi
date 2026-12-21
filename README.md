@@ -866,11 +866,12 @@ Give the tuning low string to high string. The default is `EADGBE`. You can
 specify octaves, for example `F2 A2 C#3 G3 C4 E4`. Set `GUITAR_MAX_FRET`
 to match your guitar if it differs from the default limit of 24.
 
-Open the resulting `guitar.tab.musicxml` in MuseScore. With barline taps, the
+Open the resulting `guitar.tab.musicxml` in your notation editor. With barline taps, the
 engraver uses each interval between taps as a bar, writes the meter changes,
 and rounds attacks and releases to the nearest 32nd-note grid for the tab.
 Score playback uses a tempo for each bar based on its meter and elapsed time
-between taps. Tempo changes are stored without printed metronome markings.
+between taps. The MusicXML uses the whole-number metronome directives and
+matching playback tempos used in Guitar Pro's MusicXML 2.0 export.
 Simultaneous attacks share a chord duration, and the final tapped meter and
 estimated tempo continue past the last tap. Without a barline file the tab is
 unmetered. The MIDI keeps the original playback timing.
